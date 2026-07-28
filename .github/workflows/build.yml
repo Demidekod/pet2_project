@@ -1,0 +1,37 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:  # ручной запуск из веба
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Setup buildozer
+        run: |
+          sudo apt-get update && sudo apt-get install -y \
+            openjdk-17-jdk git zip unzip python3-pip \
+            build-essential libssl-dev libffi-dev \
+            libsqlite3-dev libbz2-dev libreadline-dev \
+            zlib1g-dev libncurses5-dev libgdbm-dev \
+            liblzma-dev libxml2-dev libxslt1-dev \
+            autoconf automake libtool pkg-config ccache aapt2
+          python3 -m venv venv
+          source venv/bin/activate
+          pip install buildozer cython
+      
+      - name: Build APK
+        working-directory: ./android
+        run: |
+          source ../venv/bin/activate
+          buildozer -v android debug
+      
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: petmonitor-apk
+          path: android/bin/*.apk
