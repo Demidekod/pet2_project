@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pet Monitor Dashboard</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f5f5; }
+        header { background: #1a1a2e; color: white; padding: 1rem 2rem; display: flex; justify-content: space-between; align-items: center; }
+        header h1 { font-size: 1.5rem; }
+        .container { max-width: 1200px; margin: 0 auto; padding: 1.5rem; }
+        .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+        .stat { background: white; padding: 1.5rem; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        .stat h3 { color: #666; font-size: 0.875rem; font-weight: 500; margin-bottom: 0.5rem; }
+        .stat .value { font-size: 2rem; font-weight: 600; color: #1a1a2e; }
+        .controls { background: white; padding: 1rem; border-radius: 8px; margin-bottom: 1.5rem; box-shadow: 0 2px 4px rgba(0,0,0,0.1); display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; }
+        .controls input, .controls select { padding: 0.5rem; border: 1px solid #ddd; border-radius: 4px; }
+        .controls button { padding: 0.5rem 1rem; background: #1a1a2e; color: white; border: none; border-radius: 4px; cursor: pointer; }
+        .controls button:hover { background: #16213e; }
+        table { width: 100%; background: white; border-collapse: collapse; box-shadow: 0 2px 4px rgba(0,0,0,0.1); border-radius: 8px; overflow: hidden; }
+        th, td { padding: 1rem; text-align: left; border-bottom: 1px solid #eee; }
+        th { background: #fafafa; font-weight: 600; color: #333; }
+        tr:hover { background: #fafafa; }
+        .badge { padding: 0.25rem 0.75rem; border-radius: 9999px; font-size: 0.75rem; font-weight: 500; }
+        .badge-pending { background: #fff3cd; color: #856404; }
+        .badge-completed { background: #d4edda; color: #155724; }
+        .badge-failed { background: #f8d7da; color: #721c24; }
+        .sound-level { font-family: monospace; }
+        .sound-level.high { color: #dc3545; font-weight: 600; }
+        .sound-level.normal { color: #28a745; }
+        .photos { display: flex; gap: 0.5rem; }
+        .photo-thumb { width: 60px; height: 60px; object-fit: cover; border-radius: 4px; cursor: pointer; }
+        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); z-index: 1000; justify-content: center; align-items: center; }
+        .modal img { max-width: 90%; max-height: 90%; }
+        .modal.active { display: flex; }
+        .pagination { display: flex; justify-content: center; gap: 0.5rem; margin-top: 1rem; }
+        .pagination button { padding: 0.5rem 1rem; border: 1px solid #ddd; background: white; border-radius: 4px; cursor: pointer; }
+        .pagination button:disabled { opacity: 0.5; cursor: not-allowed; }
+        .pagination button.active { background: #1a1a2e; color: white; }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>🐾 Pet Monitor Dashboard</h1>
+        <div style="font-size: 0.875rem; opacity: 0.8;">v1.0.0</div>
+    </header>
+
+    <div class="container">
+        <div class="stats">
+            <div class="stat"><h3>Total Alarms</h3><div class="value" id="stat-total">0</div></div>
+            <div class="stat"><h3>Today</h3><div class="value" id="stat-today">0</div></div>
+            <div class="stat"><h3>Pending</h3><div class="value" id="stat-pending">0</div></div>
+            <div class="stat"><h3>Devices</h3><div class="value" id="stat-devices">0</div></div>
+        </div>
+
+        <div class="controls">
+            <input type="text" id="device-filter" placeholder="Filter by Device ID">
+            <select id="status-filter">
+                <option value="">All Status</option>
+                <option value="pending">Pending</option>
+                <option value="completed">Completed</option>
+                <option value="failed">Failed</option>
+            </select>
+            <button onclick="loadAlarms(1)">Refresh</button>
+            <span style="margin-left: auto; color: #666; font-size: 0.875rem;">Page <span id="page-info">1</span></span>
+        </div>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>Time</th>
+                    <th>Device</th>
+                    <th>Event</th>
+                    <th>Sound Level</th>
+                    <th>Threshold</th>
+                    <th>Status</th>
+                    <th>Photos</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody id="alarm-table">
+            </tbody>
+        </table>
+
+        <div class="pagination" id="pagination"></div>
+    </div>
+
+    <div class="modal" id="image-modal" onclick="this.classList.remove('active')">
+        <img id="modal-img" src="" alt="Photo">
+    </div>
+
+    <script>
+        const TOKEN = new URLSearchParams(window.location.search).get('token') || '';
+        let currentPage = 1;
+        const pageSize = 50;
+
+        async function fetchJSON(url) {
+            const res = await fetch(url, {
+                headers: { 'Authorization': `Bearer ${TOKEN}` }
+            });
+            if (res.status === 401) {
+                window.location.href = '/?token=';
+                return null;
+            }
+            return res.json();
+        }
+
+        async function loadStats() {
+            const data = await fetchJSON(`/api/alarms?limit=1000&token=${TOKEN}`);
+            if (!data) return;
+            document.getElementById('stat-total').textContent = data.length;
+            const today = Math.floor(Date.now() / 1000) - 86400;
+            document.getElementById('stat-today').textContent = data.filter(a => a.timestamp > today).length;
+            document.getElementById('stat-pending').textContent = data.filter(a => a.status === 'pending').length;
+            // Fetch devices separately
+            const devices = await fetchJSON(`/api/devices?token=${TOKEN}`);
+            if (devices) document.getElementById('stat-devices').textContent = devices.length;
+        }
+
+        async function loadAlarms(page = 1) {
+            currentPage = page;
+            const deviceFilter = document.getElementById('device-filter').value;
+            const statusFilter = document.getElementById('status-filter').value;
+
+            let url = `/api/alarms?limit=${pageSize}&offset=${(page-1)*pageSize}&token=${TOKEN}`;
+            if (deviceFilter) url += `&device_id=${encodeURIComponent(deviceFilter)}`;
+            if (statusFilter) url += `&status=${statusFilter}`;
+
+            const data = await fetchJSON(url);
+            if (!data) return;
+
+            const tbody = document.getElementById('alarm-table');
+            tbody.innerHTML = '';
+
+            for (const a of data) {
+                const photos = await fetchJSON(`/api/alarms/${a.id}?token=${TOKEN}`);
+                const photoCount = photos?.photo_count || a.photo_count || 0;
+                const photosList = photos?.photos || [];
+
+                const row = document.createElement('tr');
+                const timeStr = new Date(a.timestamp * 1000).toLocaleString();
+                const soundClass = a.sound_level > a.threshold ? 'high' : 'normal';
+
+                row.innerHTML = `
+                    <td>${timeStr}</td>
+                    <td>${a.device_id}</td>
+                    <td>${a.event}</td>
+                    <td class="sound-level ${soundClass}">${a.sound_level.toFixed(1)} dB</td>
+                    <td>${a.threshold.toFixed(1)} dB</td>
+                    <td><span class="badge badge-${a.status}">${a.status}</span></td>
+                    <td>
+                        <div class="photos">
+                            ${photosList.slice(0, 3).map(p => `<img class="photo-thumb" src="/api/v1/photo/${p.id}?token=${TOKEN}" onclick="showModal(this.src)" alt="Photo">`).join('')}
+                            ${photoCount > 3 ? `<span style="align-self:center;color:#666;font-size:0.8rem;">+${photoCount-3}</span>` : ''}
+                        </div>
+                    </td>
+                    <td>
+                        <button onclick="viewAlarm(${a.id})" style="padding:0.25rem 0.5rem;border:1px solid #ddd;background:white;border-radius:4px;cursor:pointer;">View</button>
+                        ${a.status === 'pending' ? `<button onclick="retakePhotos(${a.id})" style="margin-left:0.5rem;padding:0.25rem 0.5rem;border:1px solid #ffc107;background:white;border-radius:4px;cursor:pointer;">Retake</button>` : ''}
+                    </td>
+                `;
+                tbody.appendChild(row);
+            }
+
+            document.getElementById('page-info').textContent = page;
+            renderPagination(page, data.length === pageSize);
+        }
+
+        function renderPagination(page, hasMore) {
+            const container = document.getElementById('pagination');
+            container.innerHTML = '';
+            if (page > 1) {
+                const prev = document.createElement('button');
+                prev.textContent = '← Prev';
+                prev.onclick = () => loadAlarms(page - 1);
+                container.appendChild(prev);
+            }
+            const next = document.createElement('button');
+            next.textContent = 'Next →';
+            next.disabled = !hasMore;
+            next.onclick = () => loadAlarms(page + 1);
+            container.appendChild(next);
+        }
+
+        function showModal(src) {
+            document.getElementById('modal-img').src = src;
+            document.getElementById('image-modal').classList.add('active');
+        }
+
+        function viewAlarm(id) {
+            window.open(`/api/alarms/${id}?token=${TOKEN}`, '_blank');
+        }
+
+        async function retakePhotos(id) {
+            if (!confirm('Reset this alarm and retake photos?')) return;
+            const res = await fetch(`/api/config/${id}/retake?token=${TOKEN}`, { method: 'POST' });
+            if (res.ok) {
+                alert('Alarm reset. Device will retake photos on next command.');
+                loadAlarms(currentPage);
+            }
+        }
+
+        document.getElementById('device-filter').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') loadAlarms(1);
+        });
+        document.getElementById('status-filter').addEventListener('change', () => loadAlarms(1));
+
+        // Initialize
+        loadStats();
+        loadAlarms(1);
+        setInterval(loadStats, 30000);
+    </script>
+</body>
+</html>

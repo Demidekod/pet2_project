@@ -1,0 +1,43 @@
+version: '3.8'
+
+services:
+  pet-monitor-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: pet_monitor_api
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./photos:/app/photos
+    environment:
+      - DATABASE_URL=sqlite:////app/data/pet_monitor.db
+      - PHOTO_DIR=/app/photos
+      - SECRET_KEY=${SECRET_KEY:-change-me-in-production}
+      - ADMIN_TOKEN=${ADMIN_TOKEN:-admin-secret-token}
+      - TZ=Europe/Moscow
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  nginx:
+    image: nginx:alpine
+    container_name: pet_monitor_nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
+    depends_on:
+      - pet-monitor-api
+    restart: unless-stopped
+
+volumes:
+  pet_monitor_data:
+  pet_monitor_photos:
